@@ -1,0 +1,103 @@
+---
+title: "Unlocking your ‘dark’ email data with 100% local AI"
+authors: me
+tags: [ailang-parse, agents, mcp, ailang]
+image: ./img/unlocking-dark-email-data/01-eparse-local-email-architecture.webp
+slug: /unlocking-dark-email-data
+description: "Email is data everyone already has but rarely uses. How I built a 100% local email tool on AILANG Parse, with local embedding and triage models, so my agents and I can query every inbox and attachment in under a second."
+---
+
+I came across [this article](https://www.theinformation.com/articles/google-triggers-backlash-changes-agent-access-gmail-apps) on LinkedIn via [Kim Isenberg](https://www.linkedin.com/in/kim-isenberg/) by the Information, reporting that the new [Gmail MCP only rules for AI](https://workspaceupdates.googleblog.com/2026/11/mcp-servers-cli-standardized-usage-tiers-now-available.html) was being criticized as locking people in to the Gmail ecosystem. As Kim wrote:
+
+<!-- truncate -->
+
+…the AI race is moving into the inbox. Whoever controls the pipe to people's mail, calendars and files decides which agents get to do real work there, and at what price.
+
+I agree e-mail is a battleground that AI companies will aim to fight over, since its:
+
+- a) something everyone already has
+- b) has lots of juicy data in it and
+- c) its hard to make that data useful without AI
+
+AI can help both to access that data and extract and combine it to make your existing e-mail data more valuable.
+
+## E-mail is for everyone
+
+I disagree with the sentiment that this is a lock-in by the AI vendors, just by the very nature of e-mail - decades old protocols already mean that you and many others can download e-mails to your computer via email clients.
+
+Yes, if you stick to webmail in the browser you aren’t keeping a local copy, but its only a few steps to install something like Apple Mail, Thunderbird or Outlook Desktop app, sign in and download and read and own your e-mails offline.
+
+But as we have also all learned, its sometimes ridiculously difficult to find that e-mail you remember getting but can’t find, and we get hundreds of irrelevant spam or low value notifications as well for every gem.
+
+And let us not forget the attachments - PDFs, Word, images, videos etc filling up your inbox with lots of data - just how do you unlock it to make it all useful?
+
+## Creating a local AI Email tool
+
+This was an early task I set my AI toolbox to solve, as part of my AI-first company. The solution builds on top of my universal document parser, [AILANG Parse](https://www.sunholo.com/ailang-parse/), that can handle not only email .eml files, but also all the attachments they may hold.
+
+I’ve used it to
+
+- sort out my VAT receipts to send to my accountant
+- [buy a house](/blog/using-ai-to-buy-and-sell-a-house) in Denmark
+- follow up with client discussions and action points
+- find ancient invoices for 10 year old washing machines
+- [be a backbone for a virtual assistant](/blog/introducing-daneel)
+- and lots more day to day queries
+
+Its something everyone can have access to 100% locally without needing to subscribe to an AI companies bot and therefore sending all your personal details to The Machine.
+
+But, is this just AI engineering talking? How easy is this for those with no technical background? Will it be enough for them to point an AI (maybe at this post) and say “build this so I can make my email more useful?”
+
+Let me know in the comments!
+
+## What is AI and what is deterministic?
+
+As with all AI projects, its vital to decide where AI is actually needed vs simple workflows.
+
+For me, AI is involved in planning and creation of deterministic verifiable scripts (e.g. AILANG programs); in using embedding to aid with semantic search (e.g. RAG over email text); and in making decisions about how to triage what each email is about.
+
+For those areas AI was used to:
+
+- Claude Code/Codex/Gemini created and maintained the codebase
+- [EmbeddingGemma2](https://huggingface.co/google/embeddinggemma-2) indexed the parsed text and returns the relevant chunks/emails on search. It searches great over multi-lingual corpus (that my English/Danish inbox needs) and works with images/files as well. Great embedding model and small enough to work locally.
+- [Gemma4:e4b](https://huggingface.co/google/gemma-4-E4B) is a small local model making 100% local decisions on triage. This could perhaps be upgraded for the latest craze of decision models but it works great as is and is small enough for my macbook air.
+
+Then on a day to day basis my AI agents and myself use the CLI and MCP to search across the email title, sender, body, and copy text of the attachments, and quickly pinpoints in under a second the emails I need, outperforming all provider search boxes, gmail search included, for accuracy and speed. **And** it works across all my provider e-mail inboxes that include gmail, apple mail and outlook.
+
+Here is an architecture diagram on how it operates:
+
+![Architecture diagram of the local email pipeline: MailMate on the laptop or mbsync on the rig feed an eparse catch-up loop every 30 minutes that collects, parses with AILANG Parse, indexes and embeds into a DuckDB index.db; a triage step classifies emails with local Ollama models; the eparse CLI and MCP server expose the database to Claude Code and other agents](./img/unlocking-dark-email-data/01-eparse-local-email-architecture.webp)
+
+1. **Ingestion** - I use [MailMate](https://freron.com/) as my local email client on the laptop, but any will do - so long as they download email files for every email account I have already added - the email client takes care of authentication details. On the server rig it doesn’t have an email client, it uses [mbsync](https://linux.die.net/man/1/mbsync) which is a headless mail client you can use instead.
+2. **Parsing** - The email files are put through some AILANG packages - you can ask your AI to make similar in other languages I’m sure, I just trust AILANG more for its effect capabilities, verification and [IFC rules](https://ailang.sunholo.com/docs/guides/ifc-labels).
+
+   1. sunholo/eparse - reads the .eml files and sends to AILANG Parse, collects parsed results and adds to a local DuckDB database.
+   2. sunholo/ailang_parse - parses the email as well as any attachments and returns in a hierarchical data structure. Uses local OCR models if needed for PDF/images and deterministic AILANG code for office docs such as Word.
+
+3. **Embedding and Indexing** - chunks up the text per document respecting its structure and uses [embeddinggemma2](https://huggingface.co/google/embeddinggemma-2) to create vectors for semantic search to add to the database. These take time so are slowly batched every 30mins if any backfill is underway
+
+   1. index.db is a DuckDB local database that is fast to query over the structured data. For anything unusual AI creates the SQL directly, but we have set fields for common tasks like last 100 emails as well
+   2. A local model Gemma4:e4b does classification of the emails - it reads them and adds a label, which is fine for a small model like this. You could here use a cloud model if you don’t mind sending your data to them and are looking for more accurate results.
+   3. [Ollama](https://ollama.com/) runs the local embedding model and gemma4:e4b
+
+4. **Querying -** I then make the database results available via a command line terminal tool for AI agents to use directly (if they have permission to read my email) and an MCP server for workloads that better suit that.
+
+Deciding what the AI agents can and can not access is the main boundary. I allow-list email senders and classifications that are made locally, which the CLI/MCP enforce so agents can have access just to a certain clients’ email, say, or exclude personal emails.
+
+## Using email as a data source
+
+What this has unlocked for me is that my email is now a reliable database I can use to ingest and query. This is useful both for me and my agents doing other tasks. A couple of example use cases:
+
+The **majority of my emails are from GitHub** as agents complete tasks (like 95%) - here email is acting like an unofficial API that I can use to process data to track progress. I can see a lot of potential here to signing up for email alerts and then turning those into a reliable data stream, such as house search results.
+
+I also can use the email address to auto-assign when I am working for a client via cross referencing with [ActivityWatch](https://activitywatch.net/downloads/), that **records dwell time on emails, websites, programs** etc. Its useful to me to know how many tokens are being used per project and client, as a proxy of complexity. I’m also using this to track Daneel the virtual employee who have their own email inbox.
+
+## Is this a lock-in?
+
+So going back to the original article, a lot of usefulness for agents marketing themselves online now rely on plugging into email (mostly gmail) - Claude, OpenAI Dots, Muse, GrokBot etc. I can see why Google wants to have more control over those companies use of the data, for their users and their own offerings.
+
+Perhaps it will again only be ‘technical people’ that can work around the convenience of using these agent portals, but with AI assistance surely this is now a wider pool than traditional programmer open source enthusiasts? Or maybe just because AI can do it for you, the lack of appetite and willingness to run your own stack will mean it will remain only enthusiasts who bother.
+
+Its kinda fun, and tailored exactly to how I need it - but again I think this is a AI-UI issue that I’m in the middle of thinking about within the context of the AILANG World operating system. Where will humans interact with AI, and how?
+
+Certainly email is another example where I start to question if we will even deal with it ourselves anymore - the classic example of using AI to write email so you can send it to someone who uses AI to read it being a hint that perhaps its days are numbered as being human controlled, and we will cede it to AIs.
